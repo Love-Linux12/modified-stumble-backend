@@ -302,6 +302,112 @@ app.get("/api/game/control", async (req, res) => {
   res.json({ rev: 1 });
 });
 
+// ---------- SDK Backbone: login y usuario del torneo ----------
+// El cliente usa el SDK de torneos (Gimmebreak Backbone). Sin sesion no abre el hub.
+function paramsOf(req) {
+  const out = {};
+  const add = (obj) => {
+    if (!obj || typeof obj !== "object") return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (v !== undefined && v !== null && typeof v !== "object") out[k] = String(v);
+    }
+  };
+  add(req.query);
+  if (typeof req.body === "string") {
+    try {
+      add(Object.fromEntries(new URLSearchParams(req.body)));
+    } catch {}
+  } else {
+    add(req.body);
+  }
+  return out;
+}
+
+function makeBackboneTokens(user) {
+  const rnd = crypto.randomBytes(12).toString("hex");
+  return {
+    accessToken: `bb.${user.Id}.${rnd}`,
+    refreshToken: `br.${user.Id}.${crypto.randomBytes(12).toString("hex")}`,
+  };
+}
+
+async function userFromBackboneToken(tok) {
+  if (!tok || typeof tok !== "string") return null;
+  const m = /^b[br]\.(\d+)\./.exec(tok);
+  if (!m) return null;
+  return User.findOne({ Id: Number(m[1]) });
+}
+
+function userDataFor(user) {
+  const now = new Date().toISOString();
+  return {
+    userId: user.Id,
+    userNick: user.Username,
+    userNickHash: "",
+    logins: {},
+    currencies: {},
+    userLanguage: "en",
+    userRankScore: 0,
+    worldRank: 0,
+    remainingReports: 0,
+    remainingReportsResetAt: now,
+    lastReportedUsers: [],
+    properties: {},
+    isSyncDirty: false,
+    lastSync: now,
+    isAnonymUser: false,
+    dataCreatedAt: user.creationDate || now,
+    accountCreatedAt: user.creationDate || now,
+    lastUpdate: now,
+  };
+}
+
+app.all(["/api/v1/userLoginExternal", "/api/v1/userLogin"], async (req, res) => {
+  try {
+    const p = paramsOf(req);
+    let deviceId = p.deviceId || p.DeviceId || null;
+    if (!deviceId) deviceId = "bb-" + crypto.randomUUID();
+    let user = await User.findOne({ DeviceId: deviceId });
+    if (!user && p.createNewUser !== "0") {
+      const id = await nextId("user");
+      const nick = (p.nickName || "").replace(/<color=[^>]*>/g, "").trim();
+      user = await User.create(
+        defaultUser({ id, deviceId, username: nick ? `${nick}<color=white>` : undefined })
+      );
+      console.log(`Nuevo usuario Backbone Id=${id} DeviceId=${deviceId}`);
+    }
+    if (!user) return res.status(404).json({ code: 1, message: "user_not_found" });
+    user.LastLogin = new Date().toISOString();
+    await user.save();
+    const tokens = makeBackboneTokens(user);
+    const expireAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    res.json({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expireAt,
+      userId: user.Id,
+      nickName: user.Username,
+      userData: userDataFor(user),
+    });
+  } catch (e) {
+    console.error("backbone login", e);
+    res.status(500).json({ code: 1, message: "login_failed" });
+  }
+});
+
+app.all("/api/v1/userGet", async (req, res) => {
+  try {
+    const p = paramsOf(req);
+    const user = await userFromBackboneToken(p.accessToken);
+    if (!user) return res.status(401).json({ code: 1, message: "unauthorized" });
+    const userData = userDataFor(user);
+    res.json({ userData, ...userData });
+  } catch (e) {
+    console.error("backbone userGet", e);
+    res.status(500).json({ code: 1, message: "user_get_failed" });
+  }
+});
+
 // ---------- SDK Backbone (/api/v1/*) ----------
 // Rutas no implementadas: respondemos vacio para que el cliente no se quede reintentando.
 app.use("/api/v1", (req, res) => res.json({}));
