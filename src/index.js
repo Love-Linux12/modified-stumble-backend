@@ -201,9 +201,11 @@ app.get("/api/ranked/leaderboard", (req, res) => res.json({ list: [] }));
 app.post("/api/clanwars/notify", (req, res) => res.json({}));
 
 // ---------- Torneos (formato que lee el cliente) ----------
-function tournamentToClient(t) {
+function tournamentToClient(t, opts) {
   const doc = typeof t.toObject === "function" ? t.toObject() : t;
-  return {
+  const o = opts || {};
+  const reg = Array.isArray(doc.Registered) ? doc.Registered : [];
+  const base = {
     id: doc.Id,
     name: doc.Name,
     type: doc.Type ?? 0,
@@ -211,19 +213,74 @@ function tournamentToClient(t) {
     tournamenttime: new Date(doc.TournamentTime || Date.now())
       .toISOString()
       .slice(0, 19),
+    "invitation-opens": new Date(doc.InvitationOpens || Date.now() - 86400000)
+      .toISOString()
+      .slice(0, 19),
+    "invitation-closes": new Date(doc.InvitationCloses || doc.TournamentTime || Date.now() + 3600000)
+      .toISOString()
+      .slice(0, 19),
+    "registration-opens": new Date(doc.RegistrationOpens || Date.now() - 86400000)
+      .toISOString()
+      .slice(0, 19),
     icon: doc.Icon || "",
     image: doc.Image || "",
     "theme-color": doc.ThemeColor || "#ff8a00",
     maxinvites: doc.MaxInvites ?? 100000,
-    currentinvites: doc.CurrentInvites ?? 0,
+    currentinvites: doc.CurrentInvites ?? reg.length,
     partysize: doc.PartySize ?? 1,
+    phasecount: 1,
     roundcount: doc.RoundCount ?? 1,
     season: doc.Season ?? 1,
     seasonpart: doc.SeasonPart ?? 1,
     description: doc.Description || "",
     "cash-tournament": false,
-    data: { "tournament-data": { "invitation-setting": [] } },
+    isAdministrator: false,
+    currentphaseid: 0,
+    winner: null,
+    data: {
+      "tournament-data": {
+        "invitation-setting": [],
+        requirements: [],
+        phase: [
+          {
+            id: 1,
+            type: 1,
+            "max-teams-per-match": 16,
+            "min-teams-per-match": 2,
+            "min-checkins-per-team": 1,
+            "group-count": 0,
+            round: [
+              {
+                id: 1,
+                "max-length": 60,
+                "min-game-length": 3,
+                "win-score": 1,
+                "max-game-count": 1,
+                "max-teams": 16,
+                "max-loses": 1,
+                "allow-skip": false,
+              },
+            ],
+          },
+        ],
+      },
+    },
   };
+  if (o.full) {
+    base.userParty = null;
+    base.userPosition = null;
+    base.userMatch = null;
+    base.userMatches = [];
+    if (o.userId && reg.includes(Number(o.userId))) {
+      base.userParty = {
+        partyId: "1",
+        isPartyLeader: true,
+        partyCode: "",
+        users: [{ userId: String(o.userId), status: 1, checkIn: true, isPartyLeader: true, userNick: o.nick || "" }],
+      };
+    }
+  }
+  return base;
 }
 
 app.post("/api/v2/tournamentGetList", async (req, res) => {
@@ -236,7 +293,7 @@ app.post("/api/v2/tournamentGetList", async (req, res) => {
       .skip((page - 1) * maxResults)
       .limit(maxResults);
     res.json({
-      tournaments: list.map(tournamentToClient),
+      tournaments: list.map((t) => tournamentToClient(t)),
       pagination: { maxResults: list.length },
     });
   } catch (e) {
@@ -247,30 +304,58 @@ app.post("/api/v2/tournamentGetList", async (req, res) => {
 
 app.post("/api/v2/tournamentGetData", async (req, res) => {
   try {
-    const body = req.body && typeof req.body === "object" ? req.body : {};
-    const t = await Tournament.findOne({ Id: Number(body.tournamentId) });
-    res.json(t ? tournamentToClient(t) : {});
+    const p = paramsOf(req);
+    const t = await Tournament.findOne({ Id: Number(p.tournamentId) });
+    if (!t) return res.json({});
+    let user = null;
+    if (p.accessToken) user = await userFromBackboneToken(p.accessToken);
+    const full = p.getAllData === "1" || p.getAllData === 1 || p.getAllData === true;
+    res.json(tournamentToClient(t, { full, userId: user ? user.Id : null, nick: user ? user.Username : "" }));
   } catch (e) {
+    console.error("tournamentGetData", e);
     res.json({});
   }
 });
 
 app.post("/api/v1/tournamentSignup", async (req, res) => {
   try {
-    const body = req.body && typeof req.body === "object" ? req.body : {};
-    const uid = Number(body.userId || body.uid);
-    const t = await Tournament.findOne({ Id: Number(body.tournamentId) });
-    if (t) {
-      const reg = Array.isArray(t.Registered) ? t.Registered : [];
-      if (Number.isFinite(uid) && uid > 0 && !reg.includes(uid)) {
-        t.Registered = reg.concat(uid);
-        t.CurrentInvites = (t.CurrentInvites || 0) + 1;
-        await t.save();
-      }
+    const p = paramsOf(req);
+    const t = await Tournament.findOne({ Id: Number(p.tournamentId) });
+    if (!t) return res.json({ status: 2, inviteId: "0", inviteStatus: 0 });
+    let user = null;
+    if (p.accessToken) user = await userFromBackboneToken(p.accessToken);
+    const uid = user ? user.Id : Number(p.userId || p.uid);
+    const reg = Array.isArray(t.Registered) ? t.Registered : [];
+    if (Number.isFinite(uid) && uid > 0 && !reg.includes(uid)) {
+      t.Registered = reg.concat(uid);
+      t.CurrentInvites = (t.CurrentInvites || 0) + 1;
+      await t.save();
     }
-    res.json({ success: true });
+    const status = t.Status === 2 || t.Status === 3 || t.Status === 5 ? 5 : 1;
+    res.json({ status, inviteId: String(t.Id), inviteStatus: status === 1 ? 1 : 0 });
   } catch (e) {
-    res.json({ success: true });
+    console.error("tournamentSignup", e);
+    res.json({ status: 7, inviteId: "0", inviteStatus: 0 });
+  }
+});
+
+app.post("/api/v1/tournamentSignout", async (req, res) => {
+  try {
+    const p = paramsOf(req);
+    const t = await Tournament.findOne({ Id: Number(p.tournamentId) });
+    if (!t) return res.json({ status: 2, inviteId: "0", inviteStatus: 0 });
+    let user = null;
+    if (p.accessToken) user = await userFromBackboneToken(p.accessToken);
+    const uid = user ? user.Id : Number(p.userId || p.uid);
+    const reg = Array.isArray(t.Registered) ? t.Registered : [];
+    if (reg.includes(uid)) {
+      t.Registered = reg.filter((x) => x !== uid);
+      t.CurrentInvites = Math.max(0, (t.CurrentInvites || 1) - 1);
+      await t.save();
+    }
+    res.json({ status: 1, inviteId: String(t.Id), inviteStatus: 0 });
+  } catch (e) {
+    res.json({ status: 7, inviteId: "0", inviteStatus: 0 });
   }
 });
 
