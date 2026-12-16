@@ -11,3 +11,5 @@ services:
         value: production
       - key: MONGODB_URI
         sync: false
+      - key: ADMIN_KEY
+        sync: false

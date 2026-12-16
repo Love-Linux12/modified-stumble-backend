@@ -7,7 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { connectDb } = require("./db");
-const { User, nextId } = require("./models");
+const { User, Tournament, nextId } = require("./models");
 const { defaultUser } = require("./defaults");
 
 const app = express();
@@ -192,8 +192,83 @@ app.get("/api/ranked/maps", (req, res) =>
   res.json({ tiers: [], season: 0, rules: {}, maps: [], endsIn: -1 })
 );
 app.get("/api/ranked/leaderboard", (req, res) => res.json({ list: [] }));
-app.get("/api/tournaments/leaderboard", (req, res) => res.json({ list: [] }));
 app.post("/api/clanwars/notify", (req, res) => res.json({}));
+
+// ---------- Torneos (formato que lee el cliente) ----------
+function tournamentToClient(t) {
+  const doc = typeof t.toObject === "function" ? t.toObject() : t;
+  return {
+    id: doc.Id,
+    name: doc.Name,
+    type: doc.Type ?? 0,
+    status: doc.Status ?? 1,
+    tournamenttime: new Date(doc.TournamentTime || Date.now())
+      .toISOString()
+      .slice(0, 19),
+    icon: doc.Icon || "",
+    image: doc.Image || "",
+    "theme-color": doc.ThemeColor || "#ff8a00",
+    maxinvites: doc.MaxInvites ?? 100000,
+    currentinvites: doc.CurrentInvites ?? 0,
+    partysize: doc.PartySize ?? 1,
+    roundcount: doc.RoundCount ?? 1,
+    season: doc.Season ?? 1,
+    seasonpart: doc.SeasonPart ?? 1,
+    description: doc.Description || "",
+    "cash-tournament": false,
+    data: { "tournament-data": { "invitation-setting": [] } },
+  };
+}
+
+app.post("/api/v2/tournamentGetList", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const maxResults = Math.max(1, Math.min(100, Number(body.maxResults) || 50));
+    const page = Math.max(1, Number(body.page) || 1);
+    const list = await Tournament.find({})
+      .sort({ TournamentTime: 1, Id: 1 })
+      .skip((page - 1) * maxResults)
+      .limit(maxResults);
+    res.json({
+      tournaments: list.map(tournamentToClient),
+      pagination: { maxResults: list.length },
+    });
+  } catch (e) {
+    console.error("tournamentGetList", e);
+    res.json({ tournaments: [], pagination: { maxResults: 0 } });
+  }
+});
+
+app.post("/api/v2/tournamentGetData", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const t = await Tournament.findOne({ Id: Number(body.tournamentId) });
+    res.json(t ? tournamentToClient(t) : {});
+  } catch (e) {
+    res.json({});
+  }
+});
+
+app.post("/api/v1/tournamentSignup", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const uid = Number(body.userId || body.uid);
+    const t = await Tournament.findOne({ Id: Number(body.tournamentId) });
+    if (t) {
+      const reg = Array.isArray(t.Registered) ? t.Registered : [];
+      if (Number.isFinite(uid) && uid > 0 && !reg.includes(uid)) {
+        t.Registered = reg.concat(uid);
+        t.CurrentInvites = (t.CurrentInvites || 0) + 1;
+        await t.save();
+      }
+    }
+    res.json({ success: true });
+  } catch (e) {
+    res.json({ success: true });
+  }
+});
+
+app.get("/api/tournaments/leaderboard", (req, res) => res.json({ list: [] }));
 
 // ---------- Equipo / amigos / lobby ----------
 app.get("/team/state", (req, res) => res.json({ code: "", members: [] }));
@@ -222,8 +297,192 @@ app.get("/api/game/control", async (req, res) => {
 });
 
 // ---------- SDK Backbone (/api/v1/*) ----------
-// No lo usamos: respondemos vacio para que el cliente no se quede reintentando.
+// Rutas no implementadas: respondemos vacio para que el cliente no se quede reintentando.
 app.use("/api/v1", (req, res) => res.json({}));
+
+// ---------- API admin (cabecera x-admin-key) ----------
+const ADMIN_KEY =
+  process.env.ADMIN_KEY || crypto.randomBytes(12).toString("hex");
+if (!process.env.ADMIN_KEY) {
+  console.log(`ADMIN_KEY no definida; clave temporal: ${ADMIN_KEY}`);
+}
+
+function adminAuth(req, res, next) {
+  const key = req.headers["x-admin-key"] || (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  if (key !== ADMIN_KEY) return res.status(401).json({ error: "unauthorized" });
+  next();
+}
+
+function balanceEntry(user, name) {
+  if (!Array.isArray(user.Balances)) user.Balances = [];
+  let b = user.Balances.find((x) => x && x.Name === name);
+  if (!b) {
+    b = { Name: name, Amount: 0, MaxAmount: 0, SecondsPerUnit: 0, SecondsSince: 0 };
+    user.Balances.push(b);
+  }
+  return b;
+}
+
+function userSummary(u) {
+  const d = typeof u.toObject === "function" ? u.toObject() : u;
+  const get = (n) => {
+    const b = (d.Balances || []).find((x) => x && x.Name === n);
+    return b ? b.Amount : 0;
+  };
+  return {
+    id: d.Id,
+    username: d.Username,
+    deviceId: d.DeviceId,
+    gems: get("gems"),
+    coins: get("coins"),
+    lastLogin: d.LastLogin,
+  };
+}
+
+app.get("/admin/users", adminAuth, async (req, res) => {
+  try {
+    const q = String(req.query.search || "").trim();
+    const filter = {};
+    if (q) {
+      const num = Number(q.replace(/^#/, ""));
+      const or = [
+        { Username: { $regex: q, $options: "i" } },
+        { DeviceId: q },
+      ];
+      if (Number.isFinite(num) && num > 0) or.push({ Id: num });
+      filter.$or = or;
+    }
+    const users = await User.find(filter).sort({ Id: 1 }).limit(200);
+    res.json({ users: users.map(userSummary) });
+  } catch (e) {
+    res.status(500).json({ error: "list_failed" });
+  }
+});
+
+app.get("/admin/users/:id", adminAuth, async (req, res) => {
+  try {
+    const u = await User.findOne({ Id: Number(req.params.id) });
+    if (!u) return res.status(404).json({ error: "not_found" });
+    res.json({ user: userSummary(u) });
+  } catch (e) {
+    res.status(500).json({ error: "get_failed" });
+  }
+});
+
+app.post("/admin/users/:id/rename", adminAuth, async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    let name = String(body.username ?? body.name ?? "").trim();
+    if (!name) return res.status(400).json({ error: "username_required" });
+    if (name.length > 32) name = name.slice(0, 32);
+    if (!name.includes("<color=")) name = `${name}<color=white>`;
+    const u = await User.findOne({ Id: Number(req.params.id) });
+    if (!u) return res.status(404).json({ error: "not_found" });
+    u.set("Username", name);
+    u.markModified("Username");
+    await u.save();
+    res.json({ user: userSummary(u) });
+  } catch (e) {
+    console.error("rename", e);
+    res.status(500).json({ error: "rename_failed" });
+  }
+});
+
+app.post("/admin/users/:id/gems", adminAuth, async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const amount = Math.trunc(Number(body.amount));
+    if (!Number.isFinite(amount)) return res.status(400).json({ error: "amount_required" });
+    const u = await User.findOne({ Id: Number(req.params.id) });
+    if (!u) return res.status(404).json({ error: "not_found" });
+    const b = balanceEntry(u, "gems");
+    b.Amount = body.mode === "set" ? Math.max(0, amount) : Math.max(0, (b.Amount || 0) + amount);
+    u.markModified("Balances");
+    await u.save();
+    res.json({ user: userSummary(u) });
+  } catch (e) {
+    console.error("gems", e);
+    res.status(500).json({ error: "gems_failed" });
+  }
+});
+
+app.get("/admin/tournaments", adminAuth, async (req, res) => {
+  try {
+    const list = await Tournament.find({}).sort({ TournamentTime: 1, Id: 1 });
+    res.json({ tournaments: list.map(tournamentToClient) });
+  } catch (e) {
+    res.status(500).json({ error: "list_failed" });
+  }
+});
+
+app.post("/admin/tournaments", adminAuth, async (req, res) => {
+  try {
+    const b = req.body && typeof req.body === "object" ? req.body : {};
+    const id = Number.isFinite(Number(b.id)) && Number(b.id) > 0 ? Number(b.id) : await nextId("tournament");
+    const time = b.tournamentTime || b.time;
+    const t = await Tournament.create({
+      Id: id,
+      Name: String(b.name || b.Name || `Torneo ${id}`),
+      Status: b.status !== undefined ? Number(b.status) : 1,
+      Type: b.type !== undefined ? Number(b.type) : 0,
+      TournamentTime: time ? new Date(time) : new Date(Date.now() + 24 * 3600 * 1000),
+      Icon: String(b.icon || ""),
+      ThemeColor: String(b.themeColor || b["theme-color"] || "#ff8a00"),
+      MaxInvites: Number(b.maxInvites ?? b.maxinvites ?? 100000),
+      CurrentInvites: 0,
+      PartySize: Number(b.partySize ?? b.partysize ?? 1),
+      RoundCount: Number(b.roundCount ?? b.roundcount ?? 1),
+      Season: Number(b.season ?? 1),
+      SeasonPart: Number(b.seasonPart ?? 1),
+      Description: String(b.description || ""),
+    });
+    res.status(201).json({ tournament: tournamentToClient(t) });
+  } catch (e) {
+    console.error("create tournament", e);
+    res.status(500).json({ error: "create_failed" });
+  }
+});
+
+app.patch("/admin/tournaments/:id", adminAuth, async (req, res) => {
+  try {
+    const b = req.body && typeof req.body === "object" ? req.body : {};
+    const t = await Tournament.findOne({ Id: Number(req.params.id) });
+    if (!t) return res.status(404).json({ error: "not_found" });
+    const map = {
+      name: "Name",
+      status: "Status",
+      type: "Type",
+      tournamentTime: "TournamentTime",
+      time: "TournamentTime",
+      icon: "Icon",
+      themeColor: "ThemeColor",
+      maxInvites: "MaxInvites",
+      partySize: "PartySize",
+      roundCount: "RoundCount",
+      season: "Season",
+      seasonPart: "SeasonPart",
+      description: "Description",
+    };
+    for (const [k, field] of Object.entries(map)) {
+      if (b[k] === undefined) continue;
+      t[field] = field === "TournamentTime" ? new Date(b[k]) : b[k];
+    }
+    await t.save();
+    res.json({ tournament: tournamentToClient(t) });
+  } catch (e) {
+    res.status(500).json({ error: "update_failed" });
+  }
+});
+
+app.delete("/admin/tournaments/:id", adminAuth, async (req, res) => {
+  try {
+    const r = await Tournament.deleteOne({ Id: Number(req.params.id) });
+    if (!r.deletedCount) return res.status(404).json({ error: "not_found" });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: "delete_failed" });
+  }
+});
 
 // ---------- Desconocidos: log + respuesta vacia ----------
 app.use((req, res) => {
