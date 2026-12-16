@@ -340,25 +340,21 @@ async function userFromBackboneToken(tok) {
 
 function userDataFor(user) {
   const now = new Date().toISOString();
+  const created = user.creationDate || now;
   return {
-    userId: user.Id,
-    userNick: user.Username,
-    userNickHash: "",
-    logins: {},
-    currencies: {},
-    userLanguage: "en",
-    userRankScore: 0,
-    worldRank: 0,
+    ban: false,
+    id: String(user.Id),
+    nick: String(user.Username || ""),
+    nickhashnumber: 0,
+    createdAt: created,
+    logins: [],
+    currencies: [],
+    rank: 0,
+    worldrank: 0,
+    lastsync: now,
+    usersettingdata: {},
     remainingReports: 0,
-    remainingReportsResetAt: now,
-    lastReportedUsers: [],
-    properties: {},
-    isSyncDirty: false,
-    lastSync: now,
-    isAnonymUser: false,
-    dataCreatedAt: user.creationDate || now,
-    accountCreatedAt: user.creationDate || now,
-    lastUpdate: now,
+    reportsResetAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
   };
 }
 
@@ -400,8 +396,7 @@ app.all("/api/v1/userGet", async (req, res) => {
     const p = paramsOf(req);
     const user = await userFromBackboneToken(p.accessToken);
     if (!user) return res.status(401).json({ code: 1, message: "unauthorized" });
-    const userData = userDataFor(user);
-    res.json({ userData, ...userData });
+    res.json(userDataFor(user));
   } catch (e) {
     console.error("backbone userGet", e);
     res.status(500).json({ code: 1, message: "user_get_failed" });
