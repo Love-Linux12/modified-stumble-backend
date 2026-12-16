@@ -347,7 +347,7 @@ function userDataFor(user) {
     nick: String(user.Username || ""),
     nickhashnumber: 0,
     createdAt: created,
-    logins: [],
+    logins: [{ platformType: 7, platformId: String(user.Id) }],
     currencies: [],
     rank: 0,
     worldrank: 0,
@@ -364,7 +364,12 @@ app.all(["/api/v1/userLoginExternal", "/api/v1/userLogin"], async (req, res) => 
     const p = paramsOf(req);
     let deviceId = p.deviceId || p.DeviceId || null;
     if (!deviceId) deviceId = "bb-" + crypto.randomUUID();
-    let user = await User.findOne({ DeviceId: deviceId });
+    let user = null;
+    const extId = p.userId || p.UserId;
+    if (extId && /^\d+$/.test(String(extId))) {
+      user = await User.findOne({ Id: Number(extId) });
+    }
+    if (!user) user = await User.findOne({ DeviceId: deviceId });
     if (!user && p.createNewUser !== "0") {
       const id = await nextId("user");
       const nick = (p.nickName || "").replace(/<color=[^>]*>/g, "").trim();
@@ -401,6 +406,25 @@ app.all("/api/v1/userGet", async (req, res) => {
   } catch (e) {
     console.error("backbone userGet", e);
     res.status(500).json({ code: 1, message: "user_get_failed" });
+  }
+});
+
+app.all("/api/v1/userChangeNick", async (req, res) => {
+  try {
+    const p = paramsOf(req);
+    const user = await userFromBackboneToken(p.accessToken);
+    if (!user) return res.status(401).json({ code: 1, message: "unauthorized" });
+    const nick = p.nickName || p.nick || p.name;
+    if (nick) {
+      const clean = String(nick).replace(/\r|\n|\t|\b|\f/g, "").slice(0, 100);
+      user.set("Username", clean);
+      await user.save();
+    }
+    const d = userDataFor(user);
+    res.json({ nick: d.nick, nickhashnumber: d.nickhashnumber, userData: d });
+  } catch (e) {
+    console.error("backbone userChangeNick", e);
+    res.status(500).json({ code: 1, message: "nick_change_failed" });
   }
 });
 
