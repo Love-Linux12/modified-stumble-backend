@@ -355,6 +355,7 @@ function userDataFor(user) {
     usersettingdata: {},
     remainingReports: 0,
     reportsResetAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+    ntfupdatedat: now,
   };
 }
 
