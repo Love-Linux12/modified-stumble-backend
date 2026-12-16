@@ -33,6 +33,7 @@ function safeBody(body) {
   return body;
 }
 
+const RECENT = [];
 app.use((req, res, next) => {
   const start = Date.now();
   const line = {
@@ -44,6 +45,11 @@ app.use((req, res, next) => {
     line.status = res.statusCode;
     line.ms = Date.now() - start;
     try {
+      if (!line.url.startsWith("/admin")) {
+        line.body = safeBody(req.body);
+        RECENT.push(line);
+        if (RECENT.length > 400) RECENT.shift();
+      }
       fs.appendFileSync(LOG_FILE, JSON.stringify(line) + "\n");
     } catch {}
   });
@@ -338,6 +344,11 @@ function userSummary(u) {
     lastLogin: d.LastLogin,
   };
 }
+
+app.get("/admin/logs", adminAuth, (req, res) => {
+  const limit = Math.max(1, Math.min(400, Number(req.query.limit) || 200));
+  res.json({ recent: RECENT.slice(-limit) });
+});
 
 app.get("/admin/users", adminAuth, async (req, res) => {
   try {
