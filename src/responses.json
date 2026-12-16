@@ -1,0 +1,287 @@
+{
+ "POST /user/login": {
+  "status": 200,
+  "body": {
+   "User": {
+    "creationDate": "2026-12-15T18:50:57.4948553Z",
+    "Id": 1,
+    "UniqueId": null,
+    "DeviceId": null,
+    "Username": "SleepTester<color=white>",
+    "Country": "ES",
+    "Region": "es",
+    "Token": "sleep-local-token-0001",
+    "Version": "1.0.1",
+    "VersionResult": null,
+    "Friends": null,
+    "Skins": [
+     "SKIN1",
+     "SKIN2",
+     "SKIN77",
+     "SKIN107"
+    ],
+    "SelectedSkin": "SKIN77",
+    "SkinVariants": null,
+    "Inventory": [
+     {
+      "Item": "CONFIG_VERSION",
+      "Amount": 3,
+      "ItemType": "DUPLICATE_BANK"
+     }
+    ],
+    "Rewards": [
+     {
+      "Type": 1,
+      "TypeInfo": "SKIN107",
+      "Source": null,
+      "Amount": 1,
+      "duplicate": false,
+      "duplicateValue": 0,
+      "Rarity": "COMMON"
+     }
+    ],
+    "Balances": [
+     {
+      "Amount": 101,
+      "Name": "coins",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "remove_ads",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 2,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 50,
+      "Name": "video",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 5000,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 10,
+      "Name": "video_gems",
+      "SecondsPerUnit": 5400,
+      "MaxAmount": 10,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 8,
+      "Name": "video_coins",
+      "SecondsPerUnit": 10800,
+      "MaxAmount": 8,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 3,
+      "Name": "special_video",
+      "SecondsPerUnit": 28800,
+      "MaxAmount": 3,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "skin_charge",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 5,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 7,
+      "Name": "skin_purchase",
+      "SecondsPerUnit": 86400,
+      "MaxAmount": 7,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "gem_charge",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 3,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 1,
+      "Name": "gem_purchase",
+      "SecondsPerUnit": 86400,
+      "MaxAmount": 1,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 500,
+      "Name": "dust",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 999,
+      "Name": "default_free_spins",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 999,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 999,
+      "Name": "default_free_ad_spins",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 999,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "remove_interstitial_ads",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 2,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "end_of_match",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 1,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "end_of_match_event",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 1,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "tournament_ticket_rare",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "tournament_ticket_legendary",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 5,
+      "Name": "video_coins_02",
+      "SecondsPerUnit": 28800,
+      "MaxAmount": 5,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "aes",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "aec",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 3,
+      "Name": "ranked_friend_boost",
+      "SecondsPerUnit": 86400,
+      "MaxAmount": 3,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 50000,
+      "Name": "stumble_coins",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "dust_backup",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 1250,
+      "Name": "gems",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 0,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 0,
+      "Name": "wheel_FREE_SPIN",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 1,
+      "SecondsSince": 0
+     },
+     {
+      "Amount": 1,
+      "Name": "wheel_SCARS_MOM",
+      "SecondsPerUnit": 0,
+      "MaxAmount": 1,
+      "SecondsSince": 0
+     }
+    ],
+    "Created": "2026-12-14T20:17:25.214Z",
+    "LastLogin": "2026-12-14T20:17:25.214Z",
+    "SkillRating": 0,
+    "Trophies": 0,
+    "trophies": 0,
+    "Crowns": 0,
+    "TournamentsWon": 0,
+    "TournamentsWonSeason": 0,
+    "HiddenRating": 0,
+    "Experience": 0,
+    "NewsVersion": 0,
+    "AvailableNewsVersion": 0,
+    "Emotes": [
+     "emote_cry",
+     "emote_hi",
+     "emote_gg",
+     "emote_haha",
+     "emote_happy",
+     "emote_punch",
+     "emote_pk123",
+     "emote_hug",
+     "emote_pk124",
+     "emote_pk218",
+     "emote_kick",
+     "emote_pk239",
+     "emote_pk156",
+     "emote_pk155",
+     "emote_pk122",
+     "emote_pk55"
+    ],
+    "Animations": [
+     "animation1"
+    ],
+    "Footsteps": [
+     "footsteps_smoke"
+    ],
+    "HasBattlePass": false,
+    "PassTokens": 0,
+    "FreePassRewards": [],
+    "PremiumPassRewards": [],
+    "BattlePass": {
+     "PassID": 72,
+     "PassTokens": 0,
+     "HasPurchased": false,
+     "FreePassRewards": [],
+     "PremiumPassRewards": [],
+     "SecondsToEnd": 1400942
+    },
+    "SecondsSinceCreated": 0,
+    "RewardID": "deprecated"
+   }
+  }
+ }
+}

@@ -1,0 +1,35 @@
+{
+    "Currencies": {
+        "General": [
+            {
+                "DefaultAmount": 1000,
+                "MaxAmount": 0,
+                "Name": "coins",
+                "SecondsPerUnit": 0,
+                "UnitCost": 0.1
+            }
+        ]
+    },
+    "RewardPacks": [
+        {
+            "CanClaimOnce": false,
+            "Drops": [
+                [
+                    {
+                        "chance": 1,
+                        "max": 250,
+                        "min": 200,
+                        "type": "CURRENCY",
+                        "typeInfo": "coins"
+                    }
+                ]
+            ],
+            "Name": "coinPack"
+        }
+    ],
+    "Versions": {
+        "Max": "2.0",
+        "Min": "0.1"
+    },
+    "_SharedVersion": 1
+}
