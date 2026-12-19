@@ -328,7 +328,7 @@ function tournamentFullResponse(t, user) {
   const full = tournamentToClient(t);
   const registered = !!(user && reg.includes(Number(user.Id)));
   return {
-    tournamentData: full,
+    tournamentData: [full],
     party: registered
       ? [
           {
@@ -476,25 +476,37 @@ function teamState(t) {
     members: [...t.members.values()].map((m) => ({ ...stripMember(m), offline: now - m._seen > 12000 })),
   };
 }
-function authUserId(req) {
+function authInfo(req) {
   const raw = String(req.headers.authorization || "");
+  const out = { uid: null, deviceId: null };
   const m = raw.match(/b[br]\.(\d+)\./);
-  if (m) return Number(m[1]);
+  if (m) out.uid = Number(m[1]);
   try {
     const j = JSON.parse(raw);
     for (const k of ["accessToken", "AccessToken", "Token", "token", "refreshToken"]) {
       const mm = String(j[k] || "").match(/b[br]\.(\d+)\./);
-      if (mm) return Number(mm[1]);
+      if (mm && !out.uid) out.uid = Number(mm[1]);
     }
-    if (j.UserId || j.userId || j.Id) return Number(j.UserId || j.userId || j.Id);
+    if (!out.uid && (j.UserId || j.userId || j.Id)) out.uid = Number(j.UserId || j.userId || j.Id);
+    const dev = j.DeviceId || j.deviceId || j.DeviceID || j.deviceID;
+    if (dev) out.deviceId = String(dev);
   } catch {}
-  return null;
+  if (!out.deviceId) {
+    const d = raw.match(/[0-9a-fA-F]{40}/);
+    if (d) out.deviceId = d[0];
+  }
+  return out;
 }
 async function teamUser(req, body) {
-  let uid = authUserId(req);
+  const info = authInfo(req);
+  let uid = info.uid;
   if (!uid && body && typeof body === "object") uid = Number(body.uid || body.userId || 0) || null;
   if (uid) {
     const u = await User.findOne({ Id: uid });
+    if (u) return u;
+  }
+  if (info.deviceId) {
+    const u = await User.findOne({ DeviceId: info.deviceId });
     if (u) return u;
   }
   // Respaldo mientras se confirma el formato del token: usuario mas antiguo (Id 1).
