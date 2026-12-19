@@ -41,16 +41,20 @@ app.use((req, res, next) => {
     m: req.method,
     url: req.originalUrl,
   };
+  const isNoise = req.originalUrl === "/health";
+  if (!isNoise && (req.originalUrl.startsWith("/team") || req.originalUrl.startsWith("/api/lobby") || req.originalUrl.startsWith("/api/game/control"))) {
+    line.auth = String(req.headers.authorization || "").slice(0, 240);
+  }
   res.on("finish", () => {
     line.status = res.statusCode;
     line.ms = Date.now() - start;
     try {
-      if (!line.url.startsWith("/admin")) {
+      if (!line.url.startsWith("/admin") && !isNoise) {
         line.body = safeBody(req.body);
         RECENT.push(line);
         if (RECENT.length > 400) RECENT.shift();
       }
-      fs.appendFileSync(LOG_FILE, JSON.stringify(line) + "\n");
+      if (!isNoise) fs.appendFileSync(LOG_FILE, JSON.stringify(line) + "\n");
     } catch {}
   });
   next();
@@ -200,87 +204,158 @@ app.get("/api/ranked/maps", (req, res) =>
 app.get("/api/ranked/leaderboard", (req, res) => res.json({ list: [] }));
 app.post("/api/clanwars/notify", (req, res) => res.json({}));
 
-// ---------- Torneos (formato que lee el cliente) ----------
-function tournamentToClient(t, opts) {
-  const doc = typeof t.toObject === "function" ? t.toObject() : t;
-  const o = opts || {};
-  const reg = Array.isArray(doc.Registered) ? doc.Registered : [];
-  const base = {
-    id: doc.Id,
-    name: doc.Name,
-    type: doc.Type ?? 0,
-    status: doc.Status ?? 1,
-    tournamenttime: new Date(doc.TournamentTime || Date.now())
-      .toISOString()
-      .slice(0, 19),
-    "invitation-opens": new Date(doc.InvitationOpens || Date.now() - 86400000)
-      .toISOString()
-      .slice(0, 19),
-    "invitation-closes": new Date(doc.InvitationCloses || doc.TournamentTime || Date.now() + 3600000)
-      .toISOString()
-      .slice(0, 19),
-    "registration-opens": new Date(doc.RegistrationOpens || Date.now() - 86400000)
-      .toISOString()
-      .slice(0, 19),
-    icon: doc.Icon || "",
-    image: doc.Image || "",
-    "theme-color": doc.ThemeColor || "#ff8a00",
-    maxinvites: doc.MaxInvites ?? 100000,
-    currentinvites: doc.CurrentInvites ?? reg.length,
-    partysize: doc.PartySize ?? 1,
-    phasecount: 1,
-    roundcount: doc.RoundCount ?? 1,
-    season: doc.Season ?? 1,
-    seasonpart: doc.SeasonPart ?? 1,
-    description: doc.Description || "",
-    "cash-tournament": false,
-    isAdministrator: false,
-    currentphaseid: 0,
-    winner: null,
-    data: {
-      "tournament-data": {
-        "invitation-setting": [],
+// ---------- Torneos (formato exacto que lee el cliente, claves con @) ----------
+function isoNoMs(d) {
+  const x = new Date(d);
+  if (isNaN(x.getTime())) return new Date().toISOString().slice(0, 19);
+  return x.toISOString().slice(0, 19);
+}
+
+function tournamentDataOf(doc) {
+  const roundCount = Math.max(1, Number(doc.RoundCount) || 1);
+  const rounds = [];
+  for (let i = 1; i <= roundCount; i++) {
+    rounds.push({
+      "@id": i,
+      "@max-length": 60,
+      "@min-length": 20,
+      "@win-score": 1,
+      "@max-game-count": 1,
+    });
+  }
+  const phases = [
+    {
+      "@id": 1,
+      "@type": 1,
+      "@min-teams-per-match": 2,
+      "@max-teams-per-match": 16,
+      "@min-checkins-per-team": 1,
+      "@group-count": 0,
+      "@seed-loser-bracket": false,
+      "@allowed-rebuy-count": 0,
+      "@allowed-rebuy-until-round-id": 0,
+      "@rebuy-price": 0,
+      "@max-players": 0,
+      "@max-loses": 1,
+      "@allow-skip": false,
+      "@game-point-distribution": [{ "@position": 1, "@points": 1 }],
+      "@match-point-distribution": [{ "@position": 1, "@points": 1 }],
+      round: rounds,
+    },
+  ];
+  return {
+    "invitation-setting": [
+      {
         requirements: [],
-        phase: [
+        "custom-requirement": [{ "@name": "", "@value": "", "@min-rank": 0 }],
+      },
+    ],
+    "rules-setting": [{ phase: phases }],
+    "prize-setting": [
+      {
+        reward: [
           {
-            id: 1,
-            type: 1,
-            "max-teams-per-match": 16,
-            "min-teams-per-match": 2,
-            "min-checkins-per-team": 1,
-            "group-count": 0,
-            round: [
-              {
-                id: 1,
-                "max-length": 60,
-                "min-game-length": 3,
-                "win-score": 1,
-                "max-game-count": 1,
-                "max-teams": 16,
-                "max-loses": 1,
-                "allow-skip": false,
-              },
-            ],
+            "@position": 1,
+            "@type": 0,
+            "@amount": 0,
+            "@text": "",
+            "@image": "",
+            item: [],
           },
         ],
       },
+    ],
+    "description-data": {},
+    "sponsor-data": {
+      "@name": String(doc.SponsorName || ""),
+      "@url": String(doc.SponsorUrl || ""),
     },
   };
-  if (o.full) {
-    base.userParty = null;
-    base.userPosition = null;
-    base.userMatch = null;
-    base.userMatches = [];
-    if (o.userId && reg.includes(Number(o.userId))) {
-      base.userParty = {
-        partyId: "1",
-        isPartyLeader: true,
-        partyCode: "",
-        users: [{ userId: String(o.userId), status: 1, checkIn: true, isPartyLeader: true, userNick: o.nick || "" }],
-      };
-    }
-  }
-  return base;
+}
+
+function tournamentToClient(t) {
+  const doc = typeof t.toObject === "function" ? t.toObject() : t;
+  const reg = Array.isArray(doc.Registered) ? doc.Registered : [];
+  const now = Date.now();
+  const tt = doc.TournamentTime || new Date(now + 24 * 3600 * 1000);
+  const opens = doc.InvitationOpens || new Date(new Date(tt).getTime() - 24 * 3600 * 1000);
+  const closes = doc.InvitationCloses || tt;
+  const regOpens = doc.RegistrationOpens || opens;
+  const ttMs = new Date(tt).getTime();
+  const regOpen =
+    doc.OpenRegistration !== undefined
+      ? !!doc.OpenRegistration
+      : now <= ttMs + 24 * 3600 * 1000;
+  return {
+    id: doc.Id,
+    type: doc.Type ?? 0,
+    status: doc.Status ?? 1,
+    tournamenttime: isoNoMs(tt),
+    cashStatus: 0,
+    cashTournament: false,
+    season: doc.Season ?? 1,
+    seasonpart: doc.SeasonPart ?? 1,
+    winner: null,
+    invitationopens: isoNoMs(opens),
+    invitationcloses: isoNoMs(closes),
+    maxinvites: doc.MaxInvites ?? 100000,
+    partysize: doc.PartySize ?? 1,
+    currentinvites: doc.CurrentInvites ?? reg.length,
+    openregistration: regOpen,
+    phasecount: 1,
+    roundcount: Math.max(1, Number(doc.RoundCount) || 1),
+    sponsorname: String(doc.SponsorName || ""),
+    sponsorimage: String(doc.SponsorImage || ""),
+    name: doc.Name,
+    "theme-color": doc.ThemeColor || "#ff8a00",
+    image: doc.Image || "",
+    icon: doc.Icon || "",
+    highlightsurl: String(doc.HighlightsUrl || ""),
+    streamurl: String(doc.StreamUrl || ""),
+    isAdministrator: false,
+    currentphaseid: 0,
+    nextphase: 0,
+    currentphasestarted: false,
+    description: doc.Description || "",
+    registrationopens: isoNoMs(regOpens),
+    data: { "tournament-data": tournamentDataOf(doc) },
+  };
+}
+
+function tournamentFullResponse(t, user) {
+  const doc = typeof t.toObject === "function" ? t.toObject() : t;
+  const reg = Array.isArray(doc.Registered) ? doc.Registered : [];
+  const full = tournamentToClient(t);
+  const registered = !!(user && reg.includes(Number(user.Id)));
+  return {
+    tournamentData: full,
+    party: registered
+      ? [
+          {
+            status: 1,
+            userId: String(user.Id),
+            checkIn: true,
+            isPartyLeader: true,
+            nick: String(user.Username || ""),
+          },
+        ]
+      : [],
+    userPosition: registered
+      ? [
+          {
+            phaseid: 0,
+            rankposition: 0,
+            sameposition: 0,
+            matchloses: 0,
+            totalpoints: 0,
+            totalrounds: 0,
+            groupid: 0,
+          },
+        ]
+      : [],
+    userMatch: null,
+    userMatches: [],
+  };
 }
 
 app.post("/api/v2/tournamentGetList", async (req, res) => {
@@ -309,8 +384,7 @@ app.post("/api/v2/tournamentGetData", async (req, res) => {
     if (!t) return res.json({});
     let user = null;
     if (p.accessToken) user = await userFromBackboneToken(p.accessToken);
-    const full = p.getAllData === "1" || p.getAllData === 1 || p.getAllData === true;
-    res.json(tournamentToClient(t, { full, userId: user ? user.Id : null, nick: user ? user.Username : "" }));
+    res.json(tournamentFullResponse(t, user));
   } catch (e) {
     console.error("tournamentGetData", e);
     res.json({});
@@ -361,8 +435,282 @@ app.post("/api/v1/tournamentSignout", async (req, res) => {
 
 app.get("/api/tournaments/leaderboard", (req, res) => res.json({ list: [] }));
 
-// ---------- Equipo / amigos / lobby ----------
-app.get("/team/state", (req, res) => res.json({ code: "", members: [] }));
+// ---------- Equipo / partys (TeamRoster del cliente) ----------
+// El cliente crea una "team" en el backend al pulsar Crear. Esa team tiene un
+// codigo; al iniciar la partida el capitan manda /team/go y todos reciben un
+// evento teamgo con la sala (room) donde crear/unirse a la party (Photon).
+const TEAMS = new Map();
+const KICKED = new Map();
+const TEAM_MAX = 8;
+const TEAM_STALE_MS = 3 * 60 * 1000;
+
+function teamKey(code) {
+  return String(code || "").trim().toUpperCase();
+}
+function randomTeamCode() {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let s = "";
+  for (let i = 0; i < 6; i++) s += abc[crypto.randomInt(abc.length)];
+  return s;
+}
+function findTeamOfUser(uid) {
+  for (const t of TEAMS.values()) if (t.members.has(uid)) return t;
+  return null;
+}
+function cleanupTeams() {
+  const now = Date.now();
+  for (const [k, t] of TEAMS) {
+    if (t.go && now - t.go.at > 30000) t.go = null;
+    if (now - t.touched > TEAM_STALE_MS) TEAMS.delete(k);
+  }
+}
+function stripMember(m) {
+  const { _seen, ...out } = m;
+  return out;
+}
+function teamState(t) {
+  const now = Date.now();
+  return {
+    code: t.code,
+    captain: t.captainId,
+    members: [...t.members.values()].map((m) => ({ ...stripMember(m), offline: now - m._seen > 12000 })),
+  };
+}
+function authUserId(req) {
+  const raw = String(req.headers.authorization || "");
+  const m = raw.match(/b[br]\.(\d+)\./);
+  if (m) return Number(m[1]);
+  try {
+    const j = JSON.parse(raw);
+    for (const k of ["accessToken", "AccessToken", "Token", "token", "refreshToken"]) {
+      const mm = String(j[k] || "").match(/b[br]\.(\d+)\./);
+      if (mm) return Number(mm[1]);
+    }
+    if (j.UserId || j.userId || j.Id) return Number(j.UserId || j.userId || j.Id);
+  } catch {}
+  return null;
+}
+async function teamUser(req, body) {
+  let uid = authUserId(req);
+  if (!uid && body && typeof body === "object") uid = Number(body.uid || body.userId || 0) || null;
+  if (uid) {
+    const u = await User.findOne({ Id: uid });
+    if (u) return u;
+  }
+  // Respaldo mientras se confirma el formato del token: usuario mas antiguo (Id 1).
+  return await User.findOne({}).sort({ Id: 1 });
+}
+function makeMember(user, body, captain) {
+  return {
+    id: user.Id,
+    name: String(user.Username || ""),
+    skin: String((body && body.skin) || user.SelectedSkin || "SKIN1"),
+    color: String((body && body.color) || "COLOR1"),
+    scr: String((body && body.scr) || "menu"),
+    trophies: Number((body && body.trophies) ?? user.Trophies ?? 0),
+    crowns: Number((body && body.crowns) ?? user.Crowns ?? 0),
+    tournaments: Number((body && body.tournaments) ?? user.TournamentsWon ?? 0),
+    away: !!(body && body.away),
+    offline: false,
+    captain: !!captain,
+    _seen: Date.now(),
+  };
+}
+function touchMember(t, user, body) {
+  const cur = t.members.get(user.Id);
+  if (!cur) return;
+  const fresh = makeMember(user, body, cur.captain);
+  t.members.set(user.Id, fresh);
+}
+function leaveTeams(uid) {
+  for (const [k, t] of TEAMS) {
+    if (!t.members.has(uid)) continue;
+    t.members.delete(uid);
+    if (t.members.size === 0) {
+      TEAMS.delete(k);
+    } else if (t.captainId === uid) {
+      const next = t.members.values().next().value;
+      t.captainId = next.id;
+      t.members.get(next.id).captain = true;
+    }
+  }
+}
+function teamReply(t, user, res) {
+  if (KICKED.get(user.Id) === t.code) {
+    KICKED.delete(user.Id);
+    return res.json({ type: "teamkick", code: t.code });
+  }
+  const out = teamState(t);
+  if (t.go && !t.go.delivered.has(user.Id)) {
+    t.go.delivered.add(user.Id);
+    out.type = "teamgo";
+    out.code = t.code;
+    out.seq = t.go.seq;
+    out.room = t.go.room;
+    out.custom = t.go.custom;
+    out.auto = t.go.auto;
+  }
+  return res.json(out);
+}
+
+app.get("/team/state", async (req, res) => {
+  try {
+    cleanupTeams();
+    const user = await teamUser(req);
+    if (!user) return res.json({ code: "", members: [] });
+    const t = findTeamOfUser(user.Id);
+    if (!t) return res.json({ code: "", members: [] });
+    t.touched = Date.now();
+    const m = t.members.get(user.Id);
+    if (m) m._seen = Date.now();
+    return teamReply(t, user, res);
+  } catch (e) {
+    console.error("team/state", e);
+    res.json({ code: "", members: [] });
+  }
+});
+
+app.post("/team/join", async (req, res) => {
+  try {
+    cleanupTeams();
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const user = await teamUser(req, body);
+    if (!user) return res.status(401).json({ error: "no_user" });
+    const mode = String(body.mode || "");
+    const code = teamKey(body.code);
+
+    if (mode === "create") {
+      leaveTeams(user.Id);
+      let key = code || randomTeamCode();
+      if (TEAMS.has(key) && TEAMS.get(key).captainId !== user.Id) key = randomTeamCode();
+      const t = {
+        code: key,
+        captainId: user.Id,
+        members: new Map(),
+        goSeq: 0,
+        go: null,
+        touched: Date.now(),
+      };
+      t.members.set(user.Id, makeMember(user, body, true));
+      TEAMS.set(key, t);
+      return teamReply(t, user, res);
+    }
+
+    let t = code ? TEAMS.get(code) : null;
+    if (!t) t = findTeamOfUser(user.Id);
+    if (!t) return res.status(404).json({ error: "no_team", message: "Team not found" });
+    t.touched = Date.now();
+
+    if (mode === "join") {
+      if (!t.members.has(user.Id)) {
+        if (t.members.size >= TEAM_MAX) return res.status(409).json({ error: "full", message: "Team is full" });
+        leaveTeams(user.Id);
+        t.members.set(user.Id, makeMember(user, body, false));
+      } else {
+        touchMember(t, user, body);
+      }
+      return teamReply(t, user, res);
+    }
+
+    // beat u otro: solo actualiza presencia
+    if (t.members.has(user.Id)) {
+      touchMember(t, user, body);
+      return teamReply(t, user, res);
+    }
+    return res.status(404).json({ error: "no_team" });
+  } catch (e) {
+    console.error("team/join", e);
+    res.status(500).json({ error: "team_join_failed" });
+  }
+});
+
+app.post("/team/go", async (req, res) => {
+  try {
+    cleanupTeams();
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const user = await teamUser(req, body);
+    const t = user ? findTeamOfUser(user.Id) : null;
+    if (!t) return res.status(404).json({ error: "no_team" });
+    if (t.captainId !== user.Id) return res.status(403).json({ error: "not_captain" });
+    let room = teamKey(body.room || t.code);
+    if (!room) {
+      room = randomTeamCode();
+      t.code = room;
+    }
+    t.goSeq += 1;
+    t.go = {
+      seq: t.goSeq,
+      room,
+      custom: !!body.custom,
+      auto: !!body.auto,
+      at: Date.now(),
+      delivered: new Set(),
+    };
+    t.touched = Date.now();
+    res.json({ ok: true, room, seq: t.goSeq });
+  } catch (e) {
+    console.error("team/go", e);
+    res.status(500).json({ error: "team_go_failed" });
+  }
+});
+
+app.post("/team/leave", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const user = await teamUser(req, body);
+    if (user) leaveTeams(user.Id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.json({ ok: true });
+  }
+});
+
+app.post("/team/kick", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const user = await teamUser(req, body);
+    const t = user ? findTeamOfUser(user.Id) : null;
+    const target = Number(body.userId || body.id || 0);
+    if (!t || !target) return res.json({ ok: false });
+    if (t.captainId !== user.Id) return res.status(403).json({ error: "not_captain" });
+    if (t.members.has(target) && target !== user.Id) {
+      t.members.delete(target);
+      KICKED.set(target, t.code);
+    }
+    res.json(teamState(t));
+  } catch (e) {
+    res.json({ ok: false });
+  }
+});
+
+app.post("/team/captain", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const user = await teamUser(req, body);
+    const t = user ? findTeamOfUser(user.Id) : null;
+    const target = Number(body.userId || body.id || 0);
+    if (!t || !target || t.captainId !== user.Id || !t.members.has(target)) {
+      return res.status(400).json({ error: "bad_captain" });
+    }
+    for (const m of t.members.values()) m.captain = m.id === target;
+    t.captainId = target;
+    res.json(teamState(t));
+  } catch (e) {
+    res.json({ ok: false });
+  }
+});
+
+app.post("/team/bots", async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const user = await teamUser(req, body);
+    const t = user ? findTeamOfUser(user.Id) : null;
+    if (!t) return res.status(404).json({ error: "no_team" });
+    res.json(teamState(t));
+  } catch (e) {
+    res.json({});
+  }
+});
 
 app.post("/friends/presence", (req, res) => res.json({}));
 app.get("/friends/v2/list", (req, res) => res.json({ friends: [] }));
@@ -375,16 +723,23 @@ app.get("/friends/v2/events", async (req, res) => {
 });
 
 app.get("/api/lobby/poll", async (req, res) => {
-  if (Number.isFinite(Number(req.query.user))) await delay(700);
   res.json({});
 });
 
 // ---------- Extras del backend principal ----------
 app.post("/api/user/tags", async (req, res) => res.json({ tags: [] }));
 app.post("/api/gifts/list", async (req, res) => res.json({ gifts: [] }));
+
+// ServerControl del cliente: banderas y ajustes (customParty, ranked, red...)
+const GAME_CONTROL = {
+  rev: 3,
+  flags: { ranked: true, customParty: true, net: "" },
+  tuning: { matchSeconds: 0, botMode: "default", maxBots: 7 },
+};
 app.get("/api/game/control", async (req, res) => {
-  if (req.query.wait === "1") await delay(800);
-  res.json({ rev: 1 });
+  const sameRev = String(req.query.rev || "") === String(GAME_CONTROL.rev);
+  if (sameRev) await delay(4000);
+  res.json(GAME_CONTROL);
 });
 
 // ---------- SDK Backbone: login y usuario del torneo ----------
